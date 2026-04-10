@@ -59,10 +59,18 @@ def load_and_process_data(uploaded_file):
         )
     )
 
+    # Cluster Detection
+    df=df.sort_values('time').reset_index(drop=True)
+    # for example:eq1 =100,eq2=200,eq3=350
+    # so 0,100,150
+    df['hours_since_prev']=df['time'].diff().dt.total_seconds()/3600
+    df['hours_since_prev']=df['hours_since_prev'].fillna(0)
+    df['cluster_flag']=df['hours_since_prev']<24
 
     return df
 
 
 if uploaded_file is not None:
     st.markdown("Uploaded file Successfully!")
-    df=load_and_process_data(uploaded_file)
+    with st.spinner('Loading data...'):
+        df=load_and_process_data(uploaded_file)
