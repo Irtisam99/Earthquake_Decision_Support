@@ -9,6 +9,8 @@ import plotly.express as px
 from datetime import datetime,timedelta
 import warnings
 
+from fontTools.misc.plistlib import end_data
+
 warnings.filterwarnings('ignore')
 st.set_page_config(
     layout='wide',
@@ -73,4 +75,69 @@ def load_and_process_data(uploaded_file):
 if uploaded_file is not None:
     st.markdown("Uploaded file Successfully!")
     with st.spinner('Loading data...'):
-        df=load_and_process_data(uploaded_file)
+        df = load_and_process_data(uploaded_file)
+
+    # Executive summary
+
+    st.markdown("---") # Creates a horizontal line
+    # Section starts with header
+    st.header("Executive Summary")
+    col1,col2,col3,col4,col5=st.columns(5)
+
+    total_events=len(df)
+    critical_events=len(df[df['risk_level']=='critical'])
+    recent_24h=len(df[df['time']>=(df['time'].max()-timedelta(hours=24))])
+    avg_mag=df['magnitude'].mean()
+    max_mag=df['magnitude'].max()
+
+    with col1:
+        st.metric("Total Events",total_events)
+    with col2:
+        st.metric("Critical Events (M>=6.5)",critical_events)
+    with col3:
+        st.metric("Recent 24 Hours",recent_24h)
+    with col4:
+        st.metric("Average Magnitude",f"{avg_mag:.2f}")
+    with col5:
+        st.metric("Max Magnitude",f"{max_mag:.2f}")
+
+
+    # Alert System
+    st.markdown("---")
+    st.header("Current Alerts")
+
+    now=datetime.now()
+    recent_events=df[df['time']>=(now-timedelta(hours=24))]
+    alert_df=recent_events[recent_events['magnitude']>=4.5].copy()
+    alert_df['time_ago']=(now-alert_df['time']).dt.total_seconds()/3600
+
+    if len(alert_df)>0:
+        st.error(f"High-risk events in last 24h: {len(alert_df)}")
+        for _,row in alert_df.head(6).iterrows():
+            st.warning(f"**M{row['magnitude']:.1f}** - {row['place'][:50]} | {row['time_ago']:.1f}h ago")
+    else:
+        st.success("No high risk events in last 24h")
+
+    # Sidebar
+    st.sidebar.header("Filters")
+
+    # Time
+    time_window=st.sidebar.selectbox(
+        "Time Window",
+        ["All Time","Last 7 days","Last 30 days","Last 90 days",'Custom']
+
+    )
+    if time_window=='Custom':
+        start_date=st.sidebar.date_input("Start Date",df['date'].min())
+        end_data=st.sidebar.date_input("End Date",df['date'].max())
+        filter_df=df[(df['date']>=start_date) & (df['date']<=end_data) ]
+
+    else:
+        days={
+            'All Time':9999,
+            'Last 7 days':7,
+            'Last 30 days':30,
+            'Last 90 days':90,
+        }
+        cutoff=df['time'].max()-timedelta(days=days[time_window])
+        filter_df=df[df['time']>=cutoff]
