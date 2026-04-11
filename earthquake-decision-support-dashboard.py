@@ -50,7 +50,7 @@ def load_and_process_data(uploaded_file):
     df['risk_level']=pd.cut(
         df['magnitude'],
         bins=[0,4.0,5.5,6.5,np.inf],
-        labels=['low','medium','high','critical'],
+        labels=['Low','Moderate','High','Critical'],
     )
 
     # Tectonic type
@@ -141,3 +141,51 @@ if uploaded_file is not None:
         }
         cutoff=df['time'].max()-timedelta(days=days[time_window])
         filter_df=df[df['time']>=cutoff]
+
+    # Magnitude and depth
+    mag_range=st.sidebar.slider("Magnitude",
+                               float(df['magnitude'].min()),float(df['magnitude'].max()),
+                                (float(df['magnitude'].min()),float(df['magnitude'].max())),)
+
+    depth_range = st.sidebar.slider("Depth(km)",
+                                  float(df['depth'].min()), float(df['depth'].max()),
+                                  (float(df['depth'].min()), float(df['depth'].max())), )
+
+    # Risk & Tectonic
+
+    risk_levels=st.sidebar.multiselect("Risk Level",
+                                       ['Low',"Moderate",'High','Critical'],
+                                       default=['Low','Moderate','High','Critical']
+
+                                    )
+
+    tectonic_types=st.sidebar.multiselect("Tectonic Type",
+                                       ['Crustal','Intermediate','Deep'],
+                                       default=['Crustal','Intermediate','Deep']
+                                       )
+    # Apply filters
+    filter_df = filter_df[
+        (filter_df['magnitude'].between(mag_range[0], mag_range[1])) &
+        (filter_df['depth'].between(depth_range[0], depth_range[1])) &
+        (filter_df['risk_level'].isin(risk_levels)) &
+        (filter_df['tectonic_type'].isin(tectonic_types))
+        ]
+
+    # Trends
+    st.markdown("---")
+    st.header("Risk Trends")
+    col1,col2=st.columns(2)
+
+    with col1:
+        fig_pie=px.pie(
+            filter_df['risk_level'].value_counts().reset_index(),
+            values='count',
+            names='risk_level',
+            title='Risk Distribution'
+
+        )
+
+        st.plotly_chart(
+            fig_pie,use_container_width=True
+        )
+
