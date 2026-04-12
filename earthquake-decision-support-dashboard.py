@@ -77,47 +77,6 @@ if uploaded_file is not None:
     with st.spinner('Loading data...'):
         df = load_and_process_data(uploaded_file)
 
-    # Executive summary
-
-    st.markdown("---") # Creates a horizontal line
-    # Section starts with header
-    st.header("Executive Summary")
-    col1,col2,col3,col4,col5=st.columns(5)
-
-    total_events=len(df)
-    critical_events=len(df[df['risk_level']=='critical'])
-    recent_24h=len(df[df['time']>=(df['time'].max()-timedelta(hours=24))])
-    avg_mag=df['magnitude'].mean()
-    max_mag=df['magnitude'].max()
-
-    with col1:
-        st.metric("Total Events",total_events)
-    with col2:
-        st.metric("Critical Events (M>=6.5)",critical_events)
-    with col3:
-        st.metric("Recent 24 Hours",recent_24h)
-    with col4:
-        st.metric("Average Magnitude",f"{avg_mag:.2f}")
-    with col5:
-        st.metric("Max Magnitude",f"{max_mag:.2f}")
-
-
-    # Alert System
-    st.markdown("---")
-    st.header("Current Alerts")
-
-    now=datetime.now()
-    recent_events=df[df['time']>=(now-timedelta(hours=24))]
-    alert_df=recent_events[recent_events['magnitude']>=4.5].copy()
-    alert_df['time_ago']=(now-alert_df['time']).dt.total_seconds()/3600
-
-    if len(alert_df)>0:
-        st.error(f"High-risk events in last 24h: {len(alert_df)}")
-        for _,row in alert_df.head(6).iterrows():
-            st.warning(f"**M{row['magnitude']:.1f}** - {row['place'][:50]} | {row['time_ago']:.1f}h ago")
-    else:
-        st.success("No high risk events in last 24h")
-
     # Sidebar
     st.sidebar.header("Filters")
 
@@ -171,6 +130,48 @@ if uploaded_file is not None:
         (filter_df['tectonic_type'].isin(tectonic_types))
         ]
 
+    # Executive summary
+
+    st.markdown("---") # Creates a horizontal line
+    # Section starts with header
+    st.header("Executive Summary")
+    col1,col2,col3,col4,col5=st.columns(5)
+
+    total_events=len(filter_df)
+    critical_events=len(filter_df[filter_df['risk_level']=='critical'])
+    recent_24h=len(filter_df[filter_df['time']>=(filter_df['time'].max()-timedelta(hours=24))])
+    avg_mag=filter_df['magnitude'].mean()
+    max_mag=filter_df['magnitude'].max()
+
+    with col1:
+        st.metric("Total Events",total_events)
+    with col2:
+        st.metric("Critical Events (M>=6.5)",critical_events)
+    with col3:
+        st.metric("Recent 24 Hours",recent_24h)
+    with col4:
+        st.metric("Average Magnitude",f"{avg_mag:.2f}")
+    with col5:
+        st.metric("Max Magnitude",f"{max_mag:.2f}")
+
+
+    # Alert System
+    st.markdown("---")
+    st.header("Current Alerts")
+
+    now=datetime.now()
+    recent_events=filter_df[filter_df['time']>=(now-timedelta(hours=24))]
+    alert_df=recent_events[recent_events['magnitude']>=4.5].copy()
+    alert_df['time_ago']=(now-alert_df['time']).dt.total_seconds()/3600
+
+    if len(alert_df)>0:
+        st.error(f"High-risk events in last 24h: {len(alert_df)}")
+        for _,row in alert_df.head(6).iterrows():
+            st.warning(f"**M{row['magnitude']:.1f}** - {row['place'][:50]} | {row['time_ago']:.1f}h ago")
+    else:
+        st.success("No high risk events in last 24h")
+
+
     # Trends
     st.markdown("---")
     st.header("Risk Trends")
@@ -188,4 +189,73 @@ if uploaded_file is not None:
         st.plotly_chart(
             fig_pie,use_container_width=True
         )
+
+        hourly=filter_df.groupby('hour').size().reset_index(name='count')
+        fig_hour=px.bar(
+            hourly,
+            x='hour',
+            y='count',
+            title='Events by hour'
+        )
+        st.plotly_chart(
+            fig_hour,use_container_width=True
+        )
+
+    with col2:
+        daily=filter_df.groupby('date').size().reset_index(name='count')
+        fig_daily=px.line(
+            daily,
+            x='date',
+            y='count',
+            title="Daily Rate",
+            markers=True,
+        )
+        fig_daily.add_hline(
+            y=daily['count'].mean(),
+            line_dash='dash',
+            annotation_text="Avg"
+        )
+        st.plotly_chart(
+            fig_daily,use_container_width=True
+        )
+
+        fig_mag=px.scatter(
+            filter_df,
+            x='time',
+            y='magnitude',
+            color='risk_level',
+            color_discrete_map={'Low': '#90EE90',
+                                'Moderate': '#FFD700',
+                                'High': '#FFA500',
+                                'Critical': '#FF4500'},
+            title='Magnitude Over Time',
+        )
+        st.plotly_chart(
+            fig_mag,use_container_width=True
+        )
+
+
+    # Hazard Mapping
+    st.markdown("---")
+    st.header("Risk Map")
+    fig_map=px.scatter_mapbox(
+        filter_df,
+        lat='latitude',
+        lon='longitude',
+        size='magnitude',
+        color='magnitude',
+        color_continuous_scale="Reds",
+        size_max=20,
+        opacity=0.8,
+        hover_name='place',
+        hover_data=['risk_level','depth','time','tectonic_type'],
+        mapbox_style="open-street-map",
+        zoom=3
+
+    )
+    fig_map.update_layout(height=600,margin=dict(r=0,t=40,l=0,b=0))
+    st.plotly_chart(
+        fig_map,use_container_width=True
+    )
+
 
