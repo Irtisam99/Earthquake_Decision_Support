@@ -24,10 +24,24 @@ st.markdown(
 )
 
 # Uploading CSV file
+st.sidebar.header("Data Source")
 uploaded_file=st.file_uploader("Upload a Earthquake CSV file",type=['csv'])
-def load_and_process_data(uploaded_file):
+GITHUB_RAW_URL = "https://raw.githubusercontent.com/Irtisam99/Earthquake_Decision_Support/main/eq_catalog.csv"
+if 'target_data' not in st.session_state:
+    st.session_state.target_data = None
+
+# Logic to update session state based on user input
+if uploaded_file is not None:
+    st.session_state.target_data = uploaded_file
+    st.sidebar.success("File uploaded!")
+else:
+    if st.sidebar.button("CLICK HERE, if you don't have the Intended csv file"):
+        st.session_state.target_data = GITHUB_RAW_URL
+        st.sidebar.info("Using sample data from GitHub.")
+
+def load_and_process_data(input_source):
     # Step 1: Read CSV to df
-    df=pd.read_csv(uploaded_file)
+    df=pd.read_csv(input_source)
     # Initial cols: time ,place,latitude, longitude,depth,magnitude
 
     # Step2: Convert the time column int datetime format for data manipulation
@@ -71,10 +85,10 @@ def load_and_process_data(uploaded_file):
     return df
 
 
-if uploaded_file is not None:
-    st.markdown("Uploaded file Successfully!")
-    with st.spinner('Loading data...'):
-        df = load_and_process_data(uploaded_file)
+if st.session_state.target_data is not None:
+    # Use the session state variable to load data
+    with st.spinner('Loading and processing data...'):
+        df = load_and_process_data(st.session_state.target_data)
 
     # Sidebar
     st.sidebar.header("Filters")
@@ -261,34 +275,24 @@ if uploaded_file is not None:
     st.markdown("---")
     st.header("Aftershock Clusters")
 
-    # 1. Ensure data is sorted by time
     filter_df = filter_df.sort_values('time').reset_index(drop=True)
 
-    # 2. Calculate time gap between events
     filter_df['hours_since_prev'] = filter_df['time'].diff().dt.total_seconds() / 3600
 
-    # 3. Create Cluster IDs
     # A new cluster ID starts whenever the gap is > 24 hours OR it's the very first row
     new_cluster_trigger = (filter_df['hours_since_prev'] > 24) | (filter_df['hours_since_prev'].isna())
     filter_df['cluster_id'] = new_cluster_trigger.cumsum()
 
-    # 4. Identify groups with more than one event
     # This ensures a "cluster" actually has multiple earthquakes
     filter_df['cluster_count'] = filter_df.groupby('cluster_id')['time'].transform('count')
 
-    # 5. Create the clusters dataframe
-    # We only want events that belong to a group of 2 or more
     clusters = filter_df[filter_df['cluster_count'] > 1].copy()
 
-    # 6. Mark the "Mainshock" vs "Aftershock" for visualization
-    # The first event in any cluster (where hours_since_prev is NaN or > 24) is the trigger
     clusters['is_aftershock'] = clusters['hours_since_prev'] <= 24
 
     if len(clusters) > 0:
         st.warning(f"Detected {clusters['cluster_id'].nunique()} clusters containing {len(clusters)} total events.")
 
-        # Plot with visible markers
-        # Convert cluster_id to string to force DISCRETE colors
         clusters['cluster_id'] = clusters['cluster_id'].astype(str)
 
         fig_cluster = px.scatter_mapbox(
@@ -296,8 +300,8 @@ if uploaded_file is not None:
             lat="latitude",
             lon="longitude",
             size="magnitude",
-            color="magnitude",  # Changed from cluster_id to magnitude
-            color_continuous_scale="Reds",  # Good for highlighting high-intensity areas
+            color="magnitude",
+            color_continuous_scale="Reds",
             size_max=15,
             opacity=0.7,
             hover_name="place",
@@ -313,11 +317,105 @@ if uploaded_file is not None:
         fig_cluster.update_layout(
             height=600,
             mapbox=dict(
-                center=dict(lat=0, lon=0),  # Centers the map on the equator/prime meridian
-                zoom=1  # Standard "World View" zoom level
+                center=dict(lat=0, lon=0),
+                zoom=1
             ),
             margin=dict(r=0, t=40, l=0, b=0)
         )
         st.plotly_chart(fig_cluster, use_container_width=True)
+
+        # Cluster summary
+        cluster_summary = clusters.groupby('cluster_id').agg(
+            total_events=('magnitude', 'size'),
+            peak_magnitude=('magnitude', 'max'),
+            avg_depth=('depth', 'mean'),
+            start_time=('time', 'min'),
+            end_time=('time', 'max')
+        )
+
+        # Calculate duration of the cluster in hours
+        cluster_summary['duration_hrs'] = (
+                (cluster_summary['end_time'] - cluster_summary['start_time']).dt.total_seconds() / 3600
+        ).round(1)
+
+        cluster_summary = cluster_summary.round(2)
+
+        st.subheader("Cluster Summary")
+        # Sort by Peak Magnitude so the most dangerous clusters are at the top
+        st.dataframe(
+            cluster_summary.sort_values('peak_magnitude', ascending=False),
+            use_container_width=True
+        )
+
     else:
-        st.info("No time-based aftershock clusters detected in current filters.")
+        st.info("No active aftershock clusters detected (events >24h apart)")
+
+    # Decision support
+    st.markdown("---")
+    st.header("Decision Support")
+    col1, col2 = st.columns(2)
+
+    if not filter_df.empty:
+        with col1:
+            st.subheader("Recommended Actions")
+            actions = []
+
+            if recent_24h > 10:
+                actions.append("Increase monitoring frequency")
+            if critical_events > 0:
+                actions.append("Issue public safety alerts")
+
+            if len(clusters) > 0 and total_events > 50:
+                actions.append("Deploy field assessment teams")
+
+            if len(filter_df[filter_df['magnitude'] >= 5.5]) > 3:
+                actions.append("Prepare tsunami early warning")
+
+            if actions:
+                for a in actions:
+                    st.error(a)
+            else:
+                st.success("No immediate actions required")
+
+        with col2:
+            st.subheader("Priority Metrics")
+
+            date_min = filter_df['date'].min()
+            date_max = filter_df['date'].max()
+            days_span = (date_max - date_min).days
+            days_span = max(1, days_span)  # Prevent division by zero
+
+            st.metric("Event Rate (/day)", f"{len(filter_df) / days_span:.1f}")
+            st.metric("M≥5.0 Events", len(filter_df[filter_df['magnitude'] >= 5.0]))
+            st.metric("Deep Events (>300km)", len(filter_df[filter_df['depth'] > 300]))
+
+            # Check if cluster_id exists in the columns before unique count
+            active_clusters = clusters['cluster_id'].nunique() if not clusters.empty else 0
+            st.metric("Active Clusters", active_clusters)
+    else:
+        st.info("No data available for the selected filters. Adjust your settings to see Decision Support metrics.")
+
+    # Data Export
+
+    st.markdown("---")
+    st.header("Data Export & Archive")
+    with st.expander("Full Dataset & Export"):
+        export_cols = [
+            'time', 'place', 'magnitude', 'depth',
+            'risk_level', 'tectonic_type', 'cluster_id'
+        ]
+
+        # Sort by time descending so the newest events are on top
+        export_df = filter_df[export_cols].sort_values('time', ascending=False)
+
+        st.dataframe(export_df)
+
+        # Convert to CSV
+        csv = export_df.to_csv(index=False).encode('utf-8')
+
+        st.download_button(
+            label="Download Filtered Data as CSV",
+            data=csv,
+            file_name=f"earthquake_data_{datetime.now().strftime('%Y%m%d')}.csv",
+            mime="text/csv",
+        )
