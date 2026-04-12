@@ -9,7 +9,6 @@ import plotly.express as px
 from datetime import datetime,timedelta
 import warnings
 
-from fontTools.misc.plistlib import end_data
 
 warnings.filterwarnings('ignore')
 st.set_page_config(
@@ -57,7 +56,7 @@ def load_and_process_data(uploaded_file):
     df['tectonic_type']=np.where(
         df['depth']<70,'Crustal',
         np.where(
-            df['depth']<300,'intermdediate','Deep'
+            df['depth']<300,'Intermediate','Deep'
         )
     )
 
@@ -93,7 +92,7 @@ if uploaded_file is not None:
 
     else:
         days={
-            'All Time':9999,
+            'All Time':99999,
             'Last 7 days':7,
             'Last 30 days':30,
             'Last 90 days':90,
@@ -114,7 +113,7 @@ if uploaded_file is not None:
 
     risk_levels=st.sidebar.multiselect("Risk Level",
                                        ['Low',"Moderate",'High','Critical'],
-                                       default=['Low','Moderate','High','Critical']
+                                       default=['Moderate','High','Critical']
 
                                     )
 
@@ -138,7 +137,7 @@ if uploaded_file is not None:
     col1,col2,col3,col4,col5=st.columns(5)
 
     total_events=len(filter_df)
-    critical_events=len(filter_df[filter_df['risk_level']=='critical'])
+    critical_events=len(filter_df[filter_df['risk_level']=='Critical'])
     recent_24h=len(filter_df[filter_df['time']>=(filter_df['time'].max()-timedelta(hours=24))])
     avg_mag=filter_df['magnitude'].mean()
     max_mag=filter_df['magnitude'].max()
@@ -258,4 +257,67 @@ if uploaded_file is not None:
         fig_map,use_container_width=True
     )
 
+    # After shock clusters
+    st.markdown("---")
+    st.header("Aftershock Clusters")
 
+    # 1. Ensure data is sorted by time
+    filter_df = filter_df.sort_values('time').reset_index(drop=True)
+
+    # 2. Calculate time gap between events
+    filter_df['hours_since_prev'] = filter_df['time'].diff().dt.total_seconds() / 3600
+
+    # 3. Create Cluster IDs
+    # A new cluster ID starts whenever the gap is > 24 hours OR it's the very first row
+    new_cluster_trigger = (filter_df['hours_since_prev'] > 24) | (filter_df['hours_since_prev'].isna())
+    filter_df['cluster_id'] = new_cluster_trigger.cumsum()
+
+    # 4. Identify groups with more than one event
+    # This ensures a "cluster" actually has multiple earthquakes
+    filter_df['cluster_count'] = filter_df.groupby('cluster_id')['time'].transform('count')
+
+    # 5. Create the clusters dataframe
+    # We only want events that belong to a group of 2 or more
+    clusters = filter_df[filter_df['cluster_count'] > 1].copy()
+
+    # 6. Mark the "Mainshock" vs "Aftershock" for visualization
+    # The first event in any cluster (where hours_since_prev is NaN or > 24) is the trigger
+    clusters['is_aftershock'] = clusters['hours_since_prev'] <= 24
+
+    if len(clusters) > 0:
+        st.warning(f"Detected {clusters['cluster_id'].nunique()} clusters containing {len(clusters)} total events.")
+
+        # Plot with visible markers
+        # Convert cluster_id to string to force DISCRETE colors
+        clusters['cluster_id'] = clusters['cluster_id'].astype(str)
+
+        fig_cluster = px.scatter_mapbox(
+            clusters,
+            lat="latitude",
+            lon="longitude",
+            size="magnitude",
+            color="magnitude",  # Changed from cluster_id to magnitude
+            color_continuous_scale="Reds",  # Good for highlighting high-intensity areas
+            size_max=15,
+            opacity=0.7,
+            hover_name="place",
+            hover_data={
+                "time": "|%Y-%m-%d %H:%M",
+                "magnitude": ":.2f",
+                "cluster_id": True
+            },
+            title="Detected Clusters: Intensity View (Color by Magnitude)",
+            mapbox_style="open-street-map"
+        )
+
+        fig_cluster.update_layout(
+            height=600,
+            mapbox=dict(
+                center=dict(lat=0, lon=0),  # Centers the map on the equator/prime meridian
+                zoom=1  # Standard "World View" zoom level
+            ),
+            margin=dict(r=0, t=40, l=0, b=0)
+        )
+        st.plotly_chart(fig_cluster, use_container_width=True)
+    else:
+        st.info("No time-based aftershock clusters detected in current filters.")
